@@ -15,4 +15,5 @@ Changes from upstream:
 - Settings > Main > "Click Through Menu" lets clicks on the menu reach the game too.
 - Window resizes from the bottom-right grip (`minSize` option, default 420x300); dragging is clamped to the screen.
 - Keybind indicator and watermark are dragged into place instead of X/Y sliders.
-- Discord buttons and the `getgenv().Config` / `luaguardvars` requirement removed.
+- Discord buttons, Credits section and the `getgenv().Config` / `luaguardvars` requirement removed.
+- Extra theme presets: Rose Pine, Rose Pine Moon, Ayu Dark, Ayu Mirage, Catppuccin Mocha, Dracula, Nord, Gruvbox, Tokyo Night, Kanagawa, Everforest, One Dark.

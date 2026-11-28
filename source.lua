@@ -241,6 +241,59 @@ library.themes = {
     }
 }
 
+-- Editor/terminal palettes mapped onto the lib's theme keys.
+-- crust = darkest edge, bg = window, surface = groups/options, hl = light outline,
+-- text/subtle/muted = text levels, risky/riskyOn = warning text.
+do
+    local function hex(h)
+        h = h:gsub('#', '')
+        return fromrgb(tonumber(h:sub(1,2), 16), tonumber(h:sub(3,4), 16), tonumber(h:sub(5,6), 16))
+    end
+    local function palette(name, p)
+        local c = {}
+        for k, v in next, p do c[k] = hex(v) end
+        table.insert(library.themes, {
+            name = name,
+            theme = {
+                ['Accent']                    = c.accent;
+                ['Background']                = c.bg;
+                ['Border']                    = c.crust;
+                ['Border 1']                  = c.hl;
+                ['Border 2']                  = c.surface;
+                ['Border 3']                  = c.crust;
+                ['Primary Text']              = c.text;
+                ['Group Background']          = c.surface;
+                ['Selected Tab Background']   = c.surface;
+                ['Unselected Tab Background'] = c.bg;
+                ['Selected Tab Text']         = c.text;
+                ['Unselected Tab Text']       = c.muted;
+                ['Section Background']        = c.bg;
+                ['Option Text 1']             = c.text;
+                ['Option Text 2']             = c.subtle;
+                ['Option Text 3']             = c.muted;
+                ['Option Border 1']           = c.hl;
+                ['Option Border 2']           = c.crust;
+                ['Option Background']         = c.overlay;
+                ['Risky Text']                = c.risky;
+                ['Risky Text Enabled']        = c.riskyOn;
+            }
+        })
+    end
+
+    palette('Rose Pine',        {accent='#c4a7e7', bg='#191724', surface='#1f1d2e', overlay='#26233a', hl='#403d52', crust='#0f0e17', text='#e0def4', subtle='#908caa', muted='#6e6a86', risky='#b4637a', riskyOn='#eb6f92'})
+    palette('Rose Pine Moon',   {accent='#ea9a97', bg='#232136', surface='#2a273f', overlay='#393552', hl='#44415a', crust='#16141f', text='#e0def4', subtle='#908caa', muted='#6e6a86', risky='#b4637a', riskyOn='#eb6f92'})
+    palette('Ayu Dark',         {accent='#e6b450', bg='#0b0e14', surface='#0f131a', overlay='#131721', hl='#272d38', crust='#05070a', text='#bfbdb6', subtle='#8a8986', muted='#565b66', risky='#a13f3f', riskyOn='#d95757'})
+    palette('Ayu Mirage',       {accent='#ffcc66', bg='#1f2430', surface='#242936', overlay='#2d3340', hl='#3d4455', crust='#141821', text='#cccac2', subtle='#9a9a96', muted='#707a8c', risky='#b84d4d', riskyOn='#ff6666'})
+    palette('Catppuccin Mocha', {accent='#cba6f7', bg='#1e1e2e', surface='#181825', overlay='#313244', hl='#45475a', crust='#11111b', text='#cdd6f4', subtle='#a6adc8', muted='#6c7086', risky='#b0647d', riskyOn='#f38ba8'})
+    palette('Dracula',          {accent='#bd93f9', bg='#282a36', surface='#21222c', overlay='#343746', hl='#44475a', crust='#191a21', text='#f8f8f2', subtle='#c0c0c8', muted='#6272a4', risky='#b33d3d', riskyOn='#ff5555'})
+    palette('Nord',             {accent='#88c0d0', bg='#2e3440', surface='#3b4252', overlay='#434c5e', hl='#4c566a', crust='#242933', text='#eceff4', subtle='#d8dee9', muted='#8892a6', risky='#8f4850', riskyOn='#bf616a'})
+    palette('Gruvbox',          {accent='#fe8019', bg='#282828', surface='#1d2021', overlay='#3c3836', hl='#504945', crust='#141617', text='#ebdbb2', subtle='#bdae93', muted='#928374', risky='#cc241d', riskyOn='#fb4934'})
+    palette('Tokyo Night',      {accent='#7aa2f7', bg='#1a1b26', surface='#16161e', overlay='#24283b', hl='#414868', crust='#0f0f14', text='#c0caf5', subtle='#a9b1d6', muted='#565f89', risky='#b05566', riskyOn='#f7768e'})
+    palette('Kanagawa',         {accent='#957fb8', bg='#1f1f28', surface='#16161d', overlay='#2a2a37', hl='#363646', crust='#0f0f14', text='#dcd7ba', subtle='#c8c093', muted='#727169', risky='#c34043', riskyOn='#e82424'})
+    palette('Everforest',       {accent='#a7c080', bg='#2d353b', surface='#232a2e', overlay='#343f44', hl='#475258', crust='#1a1f22', text='#d3c6aa', subtle='#9da9a0', muted='#859289', risky='#a85a5c', riskyOn='#e67e80'})
+    palette('One Dark',         {accent='#61afef', bg='#282c34', surface='#21252b', overlay='#2c313a', hl='#3e4451', crust='#181a1f', text='#abb2bf', subtle='#9da5b4', muted='#5c6370', risky='#a04a52', riskyOn='#e06c75'})
+end
+
 local blacklistedKeys = {
     Enum.KeyCode.Unknown,
     Enum.KeyCode.W,
@@ -4765,14 +4818,6 @@ function library:CreateSettingsTab(menu)
     local settingsTab = menu:AddTab('Settings', 999);
     local configSection = settingsTab:AddSection('Config', 2);
     local mainSection = settingsTab:AddSection('Main', 1);
-    local creditsSection = settingsTab:AddSection('Credits', 2);
-    creditsSection:AddSeparator({text = 'Owners/Developers'});
-    creditsSection:AddText({text = "xz#1111"})
-    creditsSection:AddText({text = "goof#1000"})
-    creditsSection:AddSeparator({text = 'Helpers'});
-    creditsSection:AddText({text = "encode#9999"})
-    creditsSection:AddText({text = "Vault#5434"})
-
 
     configSection:AddBox({text = 'Config Name', flag = 'configinput'})
     configSection:AddList({text = 'Config', flag = 'selectedconfig'})
