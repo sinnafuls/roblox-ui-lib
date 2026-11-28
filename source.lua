@@ -35,6 +35,39 @@ local executor = (
     'unknown'
 )
 
+-- Minimal signal class (the upstream lib loaded one from a URL that is now dead).
+local Signal = {}
+Signal.__index = Signal
+function Signal.new()
+    return setmetatable({ _handlers = {} }, Signal)
+end
+function Signal:Connect(fn)
+    local handler = { fn = fn }
+    self._handlers[handler] = true
+    local signal = self
+    return {
+        Connected = true,
+        Disconnect = function(conn)
+            conn.Connected = false
+            signal._handlers[handler] = nil
+        end,
+    }
+end
+function Signal:Fire(...)
+    for handler in next, self._handlers do
+        task.spawn(handler.fn, ...)
+    end
+end
+function Signal:Wait()
+    local thread = coroutine.running()
+    local conn
+    conn = self:Connect(function(...)
+        conn:Disconnect()
+        task.spawn(thread, ...)
+    end)
+    return coroutine.yield()
+end
+
 local library = {
     windows = {};
     indicators = {};
@@ -66,7 +99,7 @@ local library = {
         ['colortrans'] = 'https://raw.githubusercontent.com/portallol/luna/main/modules/trans.png';
     };
     numberStrings = {['Zero'] = 0, ['One'] = 1, ['Two'] = 2, ['Three'] = 3, ['Four'] = 4, ['Five'] = 5, ['Six'] = 6, ['Seven'] = 7, ['Eight'] = 8, ['Nine'] = 9};
-    signal = loadstring(game:HttpGet('https://raw.githubusercontent.com/drillygzzly/Other/main/1414'))();
+    signal = Signal;
     open = false;
     opening = false;
     hasInit = false;
@@ -643,18 +676,17 @@ function library:init()
     end
 
 
+    -- Holds the per-window input blockers (see NewWindow). Nothing here covers the
+    -- whole screen, so camera, movement and clicks outside the menu stay with the game.
     local screenGui = Instance.new('ScreenGui');
     if syn then syn.protect_gui(screenGui); end
-    screenGui.Parent = game:GetService('CoreGui');
+    screenGui.Name = http:GenerateGUID(false);
+    screenGui.IgnoreGuiInset = true; -- same coordinates as Drawing / GetMouseLocation
+    screenGui.ResetOnSpawn = false;
+    screenGui.DisplayOrder = 999999;
+    screenGui.Parent = (gethui and gethui()) or game:GetService('CoreGui');
     screenGui.Enabled = true;
-    utility:Instance('ImageButton', {
-        Parent = screenGui,
-        Visible = true,
-        Modal = true,
-        Size = UDim2.new(1,0,1,0),
-        ZIndex = 9999999999,
-        Transparency = 1;
-    })
+    self.screenGui = screenGui;
 
     utility:Connection(library.unloaded, function()
         screenGui:Destroy()
@@ -962,6 +994,26 @@ function library:init()
         end
         --------------------
 
+        -- Drag the indicator while the menu is open.
+        do
+            local dragging, mouseStart, objStart;
+            utility:Connection(indicator.objects.background.MouseButton1Down, function(pos)
+                dragging = true;
+                mouseStart = pos;
+                objStart = indicator.objects.background.Object.Position;
+            end)
+            utility:Connection(button1up, function()
+                dragging = false;
+            end)
+            utility:Connection(mousemove, function(pos)
+                if dragging then
+                    local p = objStart + (pos - mouseStart);
+                    local vp = workspace.CurrentCamera.ViewportSize;
+                    indicator:SetPosition(newUDim2(0, clamp(floor(p.X), 0, vp.X - 40), 0, clamp(floor(p.Y), 0, vp.Y - 16)));
+                end
+            end)
+        end
+
         function indicator:Update()
             local xSize  = 125
             local yPos  = 0
@@ -1268,25 +1320,96 @@ function library:init()
                 ZIndex = z+2;
             })
 
+            -- Drag (title bar / frame), kept on screen.
             local dragging, mouseStart, objStart;
 
             utility:Connection(objs.dragdetector.MouseButton1Down, function(pos)
                 dragging = true;
-                mouseStart = newUDim2(0, pos.X, 0, pos.Y);
-                objStart = objs.background.Position;
+                mouseStart = pos;
+                objStart = objs.background.Object.Position;
+            end)
+
+            -- Resize grip in the bottom-right corner.
+            objs.resizeGrip = utility:Draw('Square', {
+                Size = newUDim2(0,12,0,12);
+                Position = newUDim2(1,-5,1,-5);
+                Transparency = 0;
+                ZIndex = z+60;
+                Parent = objs.background;
+            })
+            objs.resizeDots = {}
+            for _, d in next, {{8,2},{5,5},{8,5},{2,8},{5,8},{8,8}} do
+                table.insert(objs.resizeDots, utility:Draw('Square', {
+                    Size = newUDim2(0,2,0,2);
+                    Position = newUDim2(0,d[1],0,d[2]);
+                    ThemeColor = 'Border 1';
+                    ZIndex = z+61;
+                    Parent = objs.resizeGrip;
+                }))
+            end
+
+            local minSize = data.minSize or newVector2(420, 300);
+            local resizing, resizeMouse, resizeStart;
+
+            utility:Connection(objs.resizeGrip.MouseEnter, function()
+                for _, dot in next, objs.resizeDots do dot.ThemeColor = 'Accent' end
+            end)
+            utility:Connection(objs.resizeGrip.MouseLeave, function()
+                if not resizing then
+                    for _, dot in next, objs.resizeDots do dot.ThemeColor = 'Border 1' end
+                end
+            end)
+            utility:Connection(objs.resizeGrip.MouseButton1Down, function(pos)
+                resizing = true;
+                dragging = false;
+                resizeMouse = pos;
+                resizeStart = objs.background.Object.Size;
             end)
 
             utility:Connection(button1up, function()
                 dragging = false;
+                if resizing then
+                    resizing = false;
+                    for _, dot in next, objs.resizeDots do dot.ThemeColor = 'Border 1' end
+                    window:UpdateTabs();
+                end
             end)
 
             utility:Connection(mousemove, function(pos)
-                if dragging then
-                    if window.open then
-                        objs.background.Position = objStart + newUDim2(0, pos.X, 0, pos.Y) - mouseStart;
-                    else
-                        dragging = false
-                    end
+                if not window.open then
+                    dragging, resizing = false, false;
+                    return
+                end
+                local vp = workspace.CurrentCamera.ViewportSize;
+                if resizing then
+                    local s = resizeStart + (pos - resizeMouse);
+                    objs.background.Size = newUDim2(0, clamp(floor(s.X), minSize.X, vp.X), 0, clamp(floor(s.Y), minSize.Y, vp.Y));
+                    window:UpdateTabs();
+                elseif dragging then
+                    local p = objStart + (pos - mouseStart);
+                    local size = objs.background.Object.Size;
+                    objs.background.Position = newUDim2(0, clamp(floor(p.X), 40 - size.X, vp.X - 40), 0, clamp(floor(p.Y), 22, vp.Y - 30));
+                end
+            end)
+
+            -- Input blocker under this window only: stops clicks on the menu from reaching
+            -- the game, unless the 'Click Through Menu' setting is on.
+            local blocker = utility:Instance('ImageButton', {
+                Parent = screenGui;
+                BackgroundTransparency = 1;
+                ImageTransparency = 1;
+                AutoButtonColor = false;
+                Modal = false;
+                Visible = false;
+            })
+            window.blocker = blocker;
+            utility:Connection(runservice.RenderStepped, function()
+                local frame = objs.outerBorder2.Object;
+                local show = library.open and window.open and not library.flags.clickthrough;
+                blocker.Visible = show and true or false;
+                if show then
+                    blocker.Position = UDim2.fromOffset(frame.Position.X, frame.Position.Y);
+                    blocker.Size = UDim2.fromOffset(frame.Size.X, frame.Size.Y);
                 end
             end)
 
@@ -4490,9 +4613,9 @@ function library:init()
         self.watermark = {
             objects = {};
             text = {
-                {"informant.wtf", true},
-                {"V"..getgenv().Config.Version, true},
-                {getgenv().luaguardvars.DiscordName, true},
+                {self.cheatname or 'informant.wtf', true},
+                {'V'..tostring((getgenv().Config or {}).Version or '1.0'), true},
+                {(getgenv().luaguardvars or {}).DiscordName or localplayer.Name, true},
                 {'0 fps', true},
                 {'0ms', true},
             };
@@ -4530,7 +4653,7 @@ function library:init()
                     self.lock == 'Bottom Right' and newUDim2(0, screensize.X - size.X - 15, 0, screensize.Y - size.Y - 15) or
                     self.lock == 'Bottom Left' and newUDim2(0, 15, 0, screensize.Y - size.Y - 15) or
                     self.lock == 'Top' and newUDim2(0, screensize.X / 2 - size.X / 2, 0, 15) or
-                    newUDim2(library.flags.watermark_x / 100, 0, library.flags.watermark_y / 100, 0)
+                    self.customPos or newUDim2(0, 15, 0, 15)
                 )
 
                 self.objects.background.Position = self.position
@@ -4585,6 +4708,29 @@ function library:init()
             })
 
         end
+    end
+
+    -- Drag the watermark (Custom position) while the menu is open.
+    do
+        local wm = self.watermark;
+        local dragging, mouseStart, objStart;
+        utility:Connection(wm.objects.background.MouseButton1Down, function(pos)
+            if wm.lock ~= 'Top' and wm.lock ~= 'Top Left' and wm.lock ~= 'Top Right' and wm.lock ~= 'Bottom Left' and wm.lock ~= 'Bottom Right' then
+                dragging = true;
+                mouseStart = pos;
+                objStart = wm.objects.background.Object.Position;
+            end
+        end)
+        utility:Connection(button1up, function()
+            dragging = false;
+        end)
+        utility:Connection(mousemove, function(pos)
+            if dragging then
+                local p = objStart + (pos - mouseStart);
+                local vp = workspace.CurrentCamera.ViewportSize;
+                wm.customPos = newUDim2(0, clamp(floor(p.X), 0, vp.X - 40), 0, clamp(floor(p.Y), 0, vp.Y - 17));
+            end
+        end)
     end
 
     local lasttick = tick();
@@ -4684,25 +4830,7 @@ function library:CreateSettingsTab(menu)
         end
     end})
 
-    mainSection:AddButton({text = 'Join Discord', flag = 'joindiscord', confirm = true, callback = function()
-        local res = syn.request({
-            Url = 'http://127.0.0.1:6463/rpc?v=1',
-            Method = 'POST',
-            Headers = {
-                ['Content-Type'] = 'application/json',
-                Origin = 'https://discord.com'
-            },
-            Body = game:GetService('HttpService'):JSONEncode({
-                cmd = 'INVITE_BROWSER',
-                nonce = game:GetService('HttpService'):GenerateGUID(false),
-                args = {code = getgenv().Config.Invite}
-            })
-        })
-    end})
-    
-    mainSection:AddButton({text = 'Copy Discord', flag = 'copydiscord', callback = function()
-        setclipboard('https://discord.gg/'..getgenv().Config.Invite)
-    end})
+    mainSection:AddToggle({text = 'Click Through Menu', flag = 'clickthrough', state = false, tooltip = 'Clicks on the menu also reach the game'});
 
     mainSection:AddButton({text = 'Rejoin Server', confirm = true, callback = function()
         game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId);
@@ -4717,23 +4845,15 @@ function library:CreateSettingsTab(menu)
     end})
 
     mainSection:AddSeparator({text = 'Keybinds'});
-    mainSection:AddToggle({text = 'Keybind Indicator', flag = 'keybind_indicator', callback = function(bool)
+    mainSection:AddToggle({text = 'Keybind Indicator', flag = 'keybind_indicator', tooltip = 'Drag it to move it while the menu is open', callback = function(bool)
         library.keyIndicator:SetEnabled(bool);
     end})
-    mainSection:AddSlider({text = 'Position X', flag = 'keybind_indicator_x', min = 0, max = 100, increment = .1, value = .5, callback = function()
-        library.keyIndicator:SetPosition(newUDim2(library.flags.keybind_indicator_x / 100, 0, library.flags.keybind_indicator_y / 100, 0));    
-    end});
-    mainSection:AddSlider({text = 'Position Y', flag = 'keybind_indicator_y', min = 0, max = 100, increment = .1, value = 35, callback = function()
-        library.keyIndicator:SetPosition(newUDim2(library.flags.keybind_indicator_x / 100, 0, library.flags.keybind_indicator_y / 100, 0));    
-    end});
 
     mainSection:AddSeparator({text = 'Watermark'})
     mainSection:AddToggle({text = 'Enabled', flag = 'watermark_enabled'});
     mainSection:AddList({text = 'Position', flag = 'watermark_pos', selected = 'Custom', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
         library.watermark.lock = val;
     end})
-    mainSection:AddSlider({text = 'Custom X', flag = 'watermark_x', suffix = '%', value = 6.1, min = 0, max = 100, increment = .1});
-    mainSection:AddSlider({text = 'Custom Y', flag = 'watermark_y', suffix = '%', value = 1.2, min = 0, max = 100, increment = .1});
 
     local themeStrings = {};
     for _,v in next, library.themes do

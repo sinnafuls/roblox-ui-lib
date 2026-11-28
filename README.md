@@ -1,0 +1,18 @@
+# roblox-ui-lib
+
+Fork of the informant.wtf (Octohook) Drawing UI library.
+
+```lua
+local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/sinnafuls/roblox-ui-lib/main/source.lua"))({ cheatname = "MyHub", gamename = "MyGame" })
+library:init()
+local window = library.NewWindow({ title = "My Hub", size = UDim2.new(0, 525, 0, 600) })
+library:CreateSettingsTab(window)
+```
+
+Changes from upstream:
+- Built-in signal class (the upstream import URL is dead).
+- No full-screen modal button: camera, movement and clicks outside the menu stay with the game.
+- Settings > Main > "Click Through Menu" lets clicks on the menu reach the game too.
+- Window resizes from the bottom-right grip (`minSize` option, default 420x300); dragging is clamped to the screen.
+- Keybind indicator and watermark are dragged into place instead of X/Y sliders.
+- Discord buttons and the `getgenv().Config` / `luaguardvars` requirement removed.
