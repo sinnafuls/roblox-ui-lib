@@ -880,17 +880,11 @@ function library:init()
         self.open = bool;
         screenGui.Enabled = bool;
 
-        if bool and library.flags.disablemenumovement then
-            actionservice:BindAction(
-                'FreezeMovement',
-                function()
-                    return Enum.ContextActionResult.Sink
-                end,
-                false,
-                unpack(Enum.PlayerActions:GetEnumItems())
-            )
-        else
-            actionservice:UnbindAction('FreezeMovement');
+        -- The menu never takes movement or camera input; only a focused text box does.
+        if not bool then
+            for _, opt in next, library.options do
+                if opt.class == 'box' and opt.focused then opt:ReleaseFocus() end
+            end
         end
 
         for _,window in next, self.windows do
@@ -1484,26 +1478,6 @@ function library:init()
                 end
             end)
 
-            -- Input blocker under this window only: stops clicks on the menu from reaching
-            -- the game, unless the 'Click Through Menu' setting is on.
-            local blocker = utility:Instance('ImageButton', {
-                Parent = screenGui;
-                BackgroundTransparency = 1;
-                ImageTransparency = 1;
-                AutoButtonColor = false;
-                Modal = false;
-                Visible = false;
-            })
-            window.blocker = blocker;
-            utility:Connection(runservice.RenderStepped, function()
-                local frame = objs.outerBorder2.Object;
-                local show = library.open and window.open and not library.flags.clickthrough;
-                blocker.Visible = show and true or false;
-                if show then
-                    blocker.Position = UDim2.fromOffset(frame.Position.X, frame.Position.Y);
-                    blocker.Size = UDim2.fromOffset(frame.Size.X, frame.Size.Y);
-                end
-            end)
 
         end
         -------------------------
@@ -3998,10 +3972,10 @@ function library:init()
                         utility:Connection(objs.holder.MouseButton1Down, function()
                             if box.focused then
                                 box:ReleaseFocus();
-                                actionservice:UnbindAction('FreezeMovement');
                             else
+                                -- Only while typing: keys go to the box, not your character.
                                 actionservice:BindAction(
-                                    'FreezeMovement',
+                                    'TypingFreeze',
                                     function()
                                         return Enum.ContextActionResult.Sink
                                     end,
@@ -4102,11 +4076,12 @@ function library:init()
 
                     function box:ReleaseFocus(apply)
                         box.focused = false;
+                        actionservice:UnbindAction('TypingFreeze');
                         self.objects.inputText.ThemeColor = 'Option Text 2';
                         if apply then
                             box:SetInput(input);
                         end
-                        c:Disconnect();
+                        if c then c:Disconnect(); c = nil end
                     end
 
                     tooltip(box);
@@ -4922,23 +4897,6 @@ function library:CreateSettingsTab(menu)
     mainSection:AddBind({text = 'Open / Close', flag = 'togglebind', nomouse = true, noindicator = true, bind = Enum.KeyCode.RightShift, callback = function()
         library:SetOpen(not library.open)
     end});
-
-    mainSection:AddToggle({text = 'Disable Movement If Open', flag = 'disablemenumovement', callback = function(bool)
-        if bool and library.open then
-            actionservice:BindAction(
-                'FreezeMovement',
-                function()
-                    return Enum.ContextActionResult.Sink
-                end,
-                false,
-                unpack(Enum.PlayerActions:GetEnumItems())
-            )
-        else
-            actionservice:UnbindAction('FreezeMovement');
-        end
-    end})
-
-    mainSection:AddToggle({text = 'Click Through Menu', flag = 'clickthrough', state = false, tooltip = 'Clicks on the menu also reach the game'});
 
     mainSection:AddButton({text = 'Rejoin Server', confirm = true, callback = function()
         game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId);
