@@ -685,9 +685,41 @@ function library:init()
                     end
                 end
             end
+            -- Theme: re-apply the saved preset, then the exact saved colours on top.
+            local saved = http:JSONDecode(cfg).__theme
+            if type(saved) == 'table' then
+                if saved.preset and library.options.preset_theme then
+                    library.options.preset_theme:Select(saved.preset)
+                end
+                if type(saved.colors) == 'table' then
+                    local theme = {}
+                    for key, rgb in next, saved.colors do
+                        if self.theme[key] ~= nil then
+                            theme[key] = fromrgb(rgb[1], rgb[2], rgb[3])
+                        end
+                    end
+                    self:SetTheme(theme)
+                end
+            end
             setByConfig = false
         end)
+        if not s then
+            warn('[ui-lib] LoadConfig failed: ' .. tostring(e))
+        end
+        return s
+    end
 
+    local autoloadPath = self.cheatname..'/'..self.gamename..'/autoload.txt'
+    function self:GetAutoload()
+        if isfile(autoloadPath) then
+            local name = readfile(autoloadPath)
+            if name ~= '' and self:GetConfig(name) then
+                return name
+            end
+        end
+    end
+    function self:SetAutoload(name)
+        writefile(autoloadPath, name or '')
     end
 
     function self:SaveConfig(name)
@@ -717,6 +749,13 @@ function library:init()
                     cfg[flag] = option.input
                 end
             end
+            local colors = {}
+            for key, c in next, self.theme do
+                if typeof(c) == 'Color3' then
+                    colors[key] = {floor(c.R*255+.5), floor(c.G*255+.5), floor(c.B*255+.5)}
+                end
+            end
+            cfg.__theme = {preset = self.flags.preset_theme, colors = colors}
             writefile(self.cheatname..'/'..self.gamename..'/configs/'..name..self.fileext, http:JSONEncode(cfg));
         end)
     end
@@ -4816,8 +4855,8 @@ end
 
 function library:CreateSettingsTab(menu)
     local settingsTab = menu:AddTab('Settings', 999);
-    local configSection = settingsTab:AddSection('Config', 2);
-    local mainSection = settingsTab:AddSection('Main', 1);
+    local configSection = settingsTab:AddSection('Config', 2, 2);
+    local mainSection = settingsTab:AddSection('Main', 1, 3);
 
     configSection:AddBox({text = 'Config Name', flag = 'configinput'})
     configSection:AddList({text = 'Config', flag = 'selectedconfig'})
@@ -4854,7 +4893,31 @@ function library:CreateSettingsTab(menu)
         end
     end})
 
+    local autoloadText = configSection:AddText({text = 'Autoload: ' .. (library:GetAutoload() or 'none')})
+    configSection:AddButton({text = 'Set Autoload', confirm = false, callback = function()
+        local name = library.flags.selectedconfig
+        if type(name) == 'string' and library:GetConfig(name) then
+            library:SetAutoload(name)
+            autoloadText:SetText('Autoload: ' .. name)
+        end
+    end}):AddButton({text = 'Clear', confirm = false, callback = function()
+        library:SetAutoload('')
+        autoloadText:SetText('Autoload: none')
+    end})
+
     refreshConfigs()
+
+    -- Load the autoload config once the calling script has finished building its options.
+    if not library.noAutoload then
+        task.delay(1, function()
+            local name = library:GetAutoload()
+            if name then
+                library:LoadConfig(name)
+                library.options.selectedconfig:Select(name, true)
+                library:SendNotification('Loaded config: ' .. name, 3)
+            end
+        end)
+    end
 
     mainSection:AddBind({text = 'Open / Close', flag = 'togglebind', nomouse = true, noindicator = true, bind = Enum.KeyCode.RightShift, callback = function()
         library:SetOpen(not library.open)
@@ -4904,7 +4967,7 @@ function library:CreateSettingsTab(menu)
     for _,v in next, library.themes do
         table.insert(themeStrings, v.name)
     end
-    local themeSection = settingsTab:AddSection('Theme', 1);
+    local themeSection = settingsTab:AddSection('Theme', 2, 1);
     local setByPreset = false
 
     themeSection:AddList({text = 'Presets', flag = 'preset_theme', values = themeStrings, callback = function(newTheme)
