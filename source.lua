@@ -2177,6 +2177,46 @@ function library:init()
                     self.objects.topBorder2.Position = newUDim2(1, 1 + -x, 0, 0)
                 end
 
+                -- Fit the section into its column's visible area. Drawing objects cannot
+                -- clip, so the box is trimmed to the visible part and options that do not
+                -- fully fit are hidden. colY is the section top relative to the column,
+                -- already shifted by the column's scroll offset.
+                local function setIf(obj, key, value)
+                    if obj[key] ~= value then obj[key] = value end
+                end
+                function section:ApplyClip()
+                    local col = window.objects['columnholder'..self.side];
+                    local H = col.Object.Size.Y;
+                    local top, h = self.colY or 0, self.height or 0;
+                    local bg = self.objects.background;
+                    if not (self.enabled and tab.selected) or top + h <= 0 or top >= H then
+                        setIf(bg, 'Visible', false);
+                        return
+                    end
+                    local clipTop = math.max(top, 0);
+                    local clipBot = math.min(top + h, H);
+                    local cut = clipTop - top;
+                    local visH = clipBot - clipTop;
+                    setIf(bg, 'Position', newUDim2(0,0,0,clipTop));
+                    setIf(bg, 'Size', newUDim2(1,0,0,visH));
+                    setIf(bg, 'Visible', true);
+                    local header = cut <= 0;
+                    setIf(self.objects.textlabel, 'Visible', header);
+                    setIf(self.objects.topBorder1, 'Visible', header);
+                    setIf(self.objects.topBorder2, 'Visible', header);
+                    for _,option in next, self.options do
+                        local hold = option.objects.holder;
+                        if option.enabled then
+                            local y = (option.layoutY or 0) - cut; -- relative to optionholder (+13)
+                            setIf(hold, 'Position', newUDim2(0,0,0,y));
+                            local absTop = 13 + y;
+                            setIf(hold, 'Visible', absTop >= 0 and absTop + hold.Object.Size.Y <= visH);
+                        else
+                            setIf(hold, 'Visible', false);
+                        end
+                    end
+                end
+
                 function section:UpdateOptions()
                     table.sort(self.options, function(a,b)
                         return a.order < b.order
@@ -2184,15 +2224,14 @@ function library:init()
 
                     local ySize, padding = 15, 0;
                     for i,option in next, self.options do
-                        option.objects.holder.Visible = option.enabled
                         if option.enabled then
-                            option.objects.holder.Position = newUDim2(0,0,0,ySize-15);
+                            option.layoutY = ySize-15;
                             ySize += option.objects.holder.Object.Size.Y + padding;
                         end
                     end
 
                     self.height = ySize;
-                    self.objects.background.Size = newUDim2(1,0,0,ySize);
+                    self:ApplyClip();
 
                     -- A section that grows or shrinks must push the sections below it, so
                     -- re-flow the column (once per frame, batched). UpdateSections only calls
@@ -4555,31 +4594,39 @@ function library:init()
                     return a.order < b.order
                 end)
 
-                local last1,last2;
                 local padding = 15;
-                for _,section in next, self.sections do
+                self.scroll = self.scroll or {0, 0};
 
-                    if section.objects.background.Visible ~= (section.enabled and tab.selected) then
-                        section.objects.background.Visible = section.enabled and tab.selected
+                for _,section in next, self.sections do
+                    local shown = section.enabled and tab.selected;
+                    if section.lastShown ~= shown then
+                        section.lastShown = shown;
                         section:UpdateOptions();
                     end
-                    
-                    if section.enabled then
-                        if section.side == 1 then
-                            if last1 then
-                                section.objects.background.Position = last1.objects.background.Position + newUDim2(0,0,0,(last1.height or last1.objects.background.Object.Size.Y) + padding);
-                            end
-                            last1 = section;
-                        elseif section.side == 2 then
-                            if last2 then
-                                section.objects.background.Position = last2.objects.background.Position + newUDim2(0,0,0,(last2.height or last2.objects.background.Object.Size.Y) + padding);
-                            end
-                            last2 = section;
-                        end
-                    end
+                end
 
-                    section:SetText(section.text)
-                    
+                -- Stack sections per column, then scroll and clip each column.
+                local y = {0, 0};
+                for _,section in next, self.sections do
+                    if section.enabled then
+                        section.contentY = y[section.side];
+                        y[section.side] += (section.height or 0) + padding;
+                    end
+                end
+                self.contentHeight = {math.max(0, y[1] - padding), math.max(0, y[2] - padding)};
+                for s = 1, 2 do
+                    local H = window.objects['columnholder'..s].Object.Size.Y;
+                    self.scroll[s] = clamp(self.scroll[s], 0, math.max(0, self.contentHeight[s] - H));
+                end
+
+                for _,section in next, self.sections do
+                    section.colY = (section.contentY or 0) - self.scroll[section.side];
+                    section:ApplyClip();
+                    section:SetText(section.text);
+                end
+
+                if tab.selected and window.UpdateScrollbars then
+                    window:UpdateScrollbars();
                 end
             end
 
@@ -4632,6 +4679,84 @@ function library:init()
                 v:UpdateSections();
 
             end
+        end
+
+        -- Scrollbars (shown only when a column's content is taller than the column).
+        for s = 1, 2 do
+            window.objects['scrollbar'..s] = utility:Draw('Square', {
+                Size = newUDim2(0,2,0,20);
+                Position = newUDim2(1,3,0,0);
+                ThemeColor = 'Accent';
+                ZIndex = library.zindexOrder.window+20;
+                Visible = false;
+                Parent = window.objects['columnholder'..s];
+            })
+        end
+
+        function window:UpdateScrollbars()
+            local tab = self.selectedTab;
+            for s = 1, 2 do
+                local bar = self.objects['scrollbar'..s];
+                local H = self.objects['columnholder'..s].Object.Size.Y;
+                local content = tab and tab.contentHeight and tab.contentHeight[s] or 0;
+                if content <= H + 1 then
+                    if bar.Visible then bar.Visible = false end
+                else
+                    local barH = math.max(20, H * H / content);
+                    local pos = (H - barH) * (tab.scroll[s] / (content - H));
+                    bar.Size = newUDim2(0,2,0,floor(barH));
+                    bar.Position = newUDim2(1,3,0,floor(pos));
+                    if not bar.Visible then bar.Visible = true end
+                end
+            end
+        end
+
+        -- Mouse wheel scrolls the column under the cursor. The wheel is only taken
+        -- (so the camera does not zoom) while the cursor is over the open menu.
+        do
+            local actionName = 'UILibScroll' .. #library.windows;
+            local bound = false;
+            local function onWheel(_, state, input)
+                if state ~= Enum.UserInputState.Change then
+                    return Enum.ContextActionResult.Pass
+                end
+                local tab = window.selectedTab;
+                local m = inputservice:GetMouseLocation();
+                if tab then
+                    for s = 1, 2 do
+                        local c = window.objects['columnholder'..s].Object;
+                        if m.X >= c.Position.X and m.X <= c.Position.X + c.Size.X + 8
+                            and m.Y >= c.Position.Y and m.Y <= c.Position.Y + c.Size.Y then
+                            tab.scroll = tab.scroll or {0, 0};
+                            tab.scroll[s] -= input.Position.Z * 30;
+                            tab:UpdateSections();
+                            break
+                        end
+                    end
+                end
+                return Enum.ContextActionResult.Sink
+            end
+            utility:Connection(runservice.RenderStepped, function()
+                local over = false;
+                if library.open and window.open then
+                    local f = window.objects.outerBorder2.Object;
+                    local m = inputservice:GetMouseLocation();
+                    over = f.Visible and m.X >= f.Position.X and m.X <= f.Position.X + f.Size.X
+                        and m.Y >= f.Position.Y and m.Y <= f.Position.Y + f.Size.Y;
+                end
+                if over ~= bound then
+                    bound = over;
+                    if over then
+                        actionservice:BindActionAtPriority(actionName, onWheel, false,
+                            Enum.ContextActionPriority.High.Value + 50, Enum.UserInputType.MouseWheel);
+                    else
+                        actionservice:UnbindAction(actionName);
+                    end
+                end
+            end)
+            library.unloaded:Connect(function()
+                actionservice:UnbindAction(actionName);
+            end)
         end
 
         window:SetOpen(true);

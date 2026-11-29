@@ -12,7 +12,7 @@ library:CreateSettingsTab(window)
 Changes from upstream:
 - Built-in signal class (the upstream import URL is dead).
 - The menu never blocks input: no full-screen or window blocker, no "Disable Movement" option. Camera, movement and clicks always reach the game; only a focused text box takes keys, and it lets go on Enter, Escape, a click or closing the menu.
-- Window resizes from the bottom-right grip (`minSize` option, default 420x300); dragging is clamped to the screen.
+- Window resizes from the bottom-right grip (`minSize` option, default 420x300); dragging is clamped to the screen. Columns scroll with the mouse wheel when content is taller than the window (accent scrollbar), and sections are clipped to the column instead of overlapping.
 - Keybind indicator and watermark are dragged into place instead of X/Y sliders.
 - Discord buttons, Credits section and the `getgenv().Config` / `luaguardvars` requirement removed.
 - Save Config also stores the current theme (preset + colours); Settings > Config has Set Autoload / Clear, and the autoload config loads 1 s after CreateSettingsTab (set `library.noAutoload = true` to skip). Theme section sits above Config on the right.
