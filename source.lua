@@ -2191,12 +2191,13 @@ function library:init()
                         end
                     end
 
-                    local oldY = self.objects.background.Object.Size.Y;
+                    self.height = ySize;
                     self.objects.background.Size = newUDim2(1,0,0,ySize);
 
                     -- A section that grows or shrinks must push the sections below it, so
-                    -- re-flow the column (once per frame, batched).
-                    if oldY ~= ySize and not tab.reflowPending then
+                    -- re-flow the column (once per frame, batched). UpdateSections only calls
+                    -- back into UpdateOptions when visibility changes, so this settles.
+                    if not tab.reflowPending then
                         tab.reflowPending = true;
                         task.defer(function()
                             tab.reflowPending = false;
@@ -4566,12 +4567,12 @@ function library:init()
                     if section.enabled then
                         if section.side == 1 then
                             if last1 then
-                                section.objects.background.Position = last1.objects.background.Position + newUDim2(0,0,0,last1.objects.background.Object.Size.Y + padding);
+                                section.objects.background.Position = last1.objects.background.Position + newUDim2(0,0,0,(last1.height or last1.objects.background.Object.Size.Y) + padding);
                             end
                             last1 = section;
                         elseif section.side == 2 then
                             if last2 then
-                                section.objects.background.Position = last2.objects.background.Position + newUDim2(0,0,0,last2.objects.background.Object.Size.Y + padding);
+                                section.objects.background.Position = last2.objects.background.Position + newUDim2(0,0,0,(last2.height or last2.objects.background.Object.Size.Y) + padding);
                             end
                             last2 = section;
                         end
