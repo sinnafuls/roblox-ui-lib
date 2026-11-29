@@ -2191,8 +2191,18 @@ function library:init()
                         end
                     end
 
+                    local oldY = self.objects.background.Object.Size.Y;
                     self.objects.background.Size = newUDim2(1,0,0,ySize);
 
+                    -- A section that grows or shrinks must push the sections below it, so
+                    -- re-flow the column (once per frame, batched).
+                    if oldY ~= ySize and not tab.reflowPending then
+                        tab.reflowPending = true;
+                        task.defer(function()
+                            tab.reflowPending = false;
+                            tab:UpdateSections();
+                        end)
+                    end
                 end
 
                 function section:SetEnabled(bool)
