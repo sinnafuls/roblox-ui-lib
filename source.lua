@@ -4567,11 +4567,45 @@ function library:init()
                     end
                     ----------------------
 
+                    -- Drawing text cannot wrap by itself: break the string into lines that fit
+                    -- the section width (measured with TextBounds), and cut a single word that
+                    -- is too long with '...'.
+                    local function wrap(label, str, maxW)
+                        local function fits(s) label.Text = s; return label.TextBounds.X <= maxW end
+                        local function cut(word)
+                            if fits(word) then return word end
+                            for i = #word - 1, 1, -1 do
+                                local s = word:sub(1, i) .. '...'
+                                if fits(s) then return s end
+                            end
+                            return '...'
+                        end
+                        local out = {}
+                        for para in (str .. '\n'):gmatch('(.-)\n') do
+                            local line = ''
+                            for word in para:gmatch('%S+') do
+                                local try = line == '' and word or (line .. ' ' .. word)
+                                if fits(try) then
+                                    line = try
+                                elseif line == '' then
+                                    table.insert(out, cut(word))
+                                else
+                                    table.insert(out, line)
+                                    line = cut(word)
+                                end
+                            end
+                            table.insert(out, line)
+                        end
+                        return table.concat(out, '\n')
+                    end
+
                     function text:SetText(str)
                         if typeof(str) == 'string' then
                             self.text = str;
-                            self.objects.text.Text = str;
-                            self.objects.holder.Size = newUDim2(1,0,0,self.objects.text.TextBounds.Y + 6);
+                            local label, holder = self.objects.text, self.objects.holder;
+                            local maxW = holder.Object.Size.X - 6;
+                            label.Text = maxW > 20 and wrap(label, str, maxW) or str;
+                            holder.Size = newUDim2(1,0,0,label.TextBounds.Y + 6);
                             section:UpdateOptions();
                         end
                     end
