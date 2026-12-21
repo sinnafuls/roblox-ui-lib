@@ -710,7 +710,8 @@ function library:init()
     end
 
     local autoloadPath = self.cheatname..'/'..self.gamename..'/autoload.txt'
-    function self:GetAutoload()
+    -- The global config: used by every account that has no config of its own.
+    function self:GetGlobalAutoload()
         if isfile(autoloadPath) then
             local name = readfile(autoloadPath)
             if name ~= '' and self:GetConfig(name) then
@@ -721,10 +722,23 @@ function library:init()
     function self:SetAutoload(name)
         writefile(autoloadPath, name or '')
     end
+    -- Name of this account's own config.
+    function self:GetUserConfigName()
+        return 'user-' .. localplayer.Name
+    end
+    -- What loads on start: this account's own config, else the global one.
+    function self:GetAutoload()
+        local own = self:GetUserConfigName()
+        if self:GetConfig(own) then
+            return own
+        end
+        return self:GetGlobalAutoload()
+    end
 
-    function self:SaveConfig(name)
-        if not self:GetConfig(name) then
-            return
+    -- create: also save when no config has this name yet. Returns whether it was saved.
+    function self:SaveConfig(name, create)
+        if not create and not self:GetConfig(name) then
+            return false
         end
 
         local s,e = pcall(function()
@@ -758,6 +772,10 @@ function library:init()
             cfg.__theme = {preset = self.flags.preset_theme, colors = colors}
             writefile(self.cheatname..'/'..self.gamename..'/configs/'..name..self.fileext, http:JSONEncode(cfg));
         end)
+        if not s then
+            warn('[ui-lib] SaveConfig failed: ' .. tostring(e))
+        end
+        return s
     end
 
     for i,v in next, self.images do
@@ -5016,6 +5034,49 @@ function library:CreateSettingsTab(menu)
         end
     end
 
+    local activeText, globalText
+    local function refreshAutoload()
+        local own = library:GetConfig(library:GetUserConfigName()) ~= nil
+        local global = library:GetGlobalAutoload()
+        activeText:SetText(localplayer.Name .. ' uses: ' .. (own and 'own config' or global and 'global config' or 'no config'))
+        globalText:SetText('Global config: ' .. (global or 'none'))
+    end
+    local function saveAs(name, label)
+        local ok = library:SaveConfig(name, true)
+        refreshConfigs()
+        if ok then
+            library.options.selectedconfig:Select(name, true)
+        end
+        library:SendNotification(ok and ('Saved ' .. label) or ('Could not save ' .. label), 3)
+        return ok
+    end
+
+    activeText = configSection:AddText({text = ''})
+    globalText = configSection:AddText({text = ''})
+    configSection:AddButton({text = 'Save for Me', confirm = false, callback = function()
+        saveAs(library:GetUserConfigName(), 'config for ' .. localplayer.Name)
+        refreshAutoload()
+    end}):AddButton({text = 'Save as Global', confirm = true, callback = function()
+        local name = library:GetGlobalAutoload() or 'global'
+        if saveAs(name, 'global config') then
+            library:SetAutoload(name)
+        end
+        refreshAutoload()
+    end})
+    configSection:AddButton({text = 'Use Global (delete mine)', confirm = true, callback = function()
+        local own = library:GetUserConfigName()
+        if library:GetConfig(own) then
+            delfile(self.cheatname..'/'..self.gamename..'/configs/'..own..self.fileext);
+            refreshConfigs()
+        end
+        local global = library:GetGlobalAutoload()
+        if global then
+            library:LoadConfig(global)
+            library.options.selectedconfig:Select(global, true)
+        end
+        refreshAutoload()
+    end})
+
     configSection:AddButton({text = 'Load', confirm = false, callback = function()
         library:LoadConfig(library.flags.selectedconfig);
     end}):AddButton({text = 'Save', confirm = true, callback = function()
@@ -5035,21 +5096,22 @@ function library:CreateSettingsTab(menu)
         if library:GetConfig(library.flags.selectedconfig) then
             delfile(self.cheatname..'/'..self.gamename..'/configs/'..library.flags.selectedconfig.. self.fileext);
             refreshConfigs()
+            refreshAutoload()
         end
     end})
 
-    local autoloadText = configSection:AddText({text = 'Autoload: ' .. (library:GetAutoload() or 'none')})
-    configSection:AddButton({text = 'Set Autoload', confirm = false, callback = function()
+    configSection:AddButton({text = 'Set as Global', confirm = false, callback = function()
         local name = library.flags.selectedconfig
         if type(name) == 'string' and library:GetConfig(name) then
             library:SetAutoload(name)
-            autoloadText:SetText('Autoload: ' .. name)
+            refreshAutoload()
         end
-    end}):AddButton({text = 'Clear', confirm = false, callback = function()
+    end}):AddButton({text = 'Clear Global', confirm = false, callback = function()
         library:SetAutoload('')
-        autoloadText:SetText('Autoload: none')
+        refreshAutoload()
     end})
 
+    refreshAutoload()
     refreshConfigs()
 
     -- Load the autoload config once the calling script has finished building its options.

@@ -15,5 +15,5 @@ Changes from upstream:
 - Window resizes from the bottom-right grip (`minSize` option, default 420x300); dragging is clamped to the screen. Columns scroll with the mouse wheel when content is taller than the window (accent scrollbar), and sections are clipped to the column instead of overlapping.
 - Keybind indicator and watermark are dragged into place instead of X/Y sliders.
 - Discord buttons, Credits section and the `getgenv().Config` / `luaguardvars` requirement removed.
-- Save Config also stores the current theme (preset + colours); Settings > Config has Set Autoload / Clear, and the autoload config loads 1 s after CreateSettingsTab (set `library.noAutoload = true` to skip). Theme section sits above Config on the right.
+- Save Config also stores the current theme (preset + colours); configs are per account: Settings > Config has Save for Me (`user-<name>`), Save as Global, and Use Global (delete mine). An account with no config of its own loads the global one (`autoload.txt`), 1 s after CreateSettingsTab (set `library.noAutoload = true` to skip). Theme section sits above Config on the right.
 - Extra theme presets: Rose Pine, Rose Pine Moon, Ayu Dark, Ayu Mirage, Catppuccin Mocha, Dracula, Nord, Gruvbox, Tokyo Night, Kanagawa, Everforest, One Dark.
