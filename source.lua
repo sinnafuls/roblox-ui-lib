@@ -4035,6 +4035,7 @@ function library:init()
                         class = 'box';
                         flag = data.flag;
                         text = '';
+                        tooltip = '';
                         input = '';
                         order = #self.options+1;
                         callback = function() end;
@@ -5077,12 +5078,19 @@ function library:RecentServers()
     return out
 end
 
+-- 'StandardServer' for a public server, something else for a private one, nil when Roblox does not say.
+function library:ServerType()
+    if not self.serverType then
+        pcall(function()
+            self.serverType = game:GetService('RobloxReplicatedStorage'):WaitForChild('GetServerType', 10):InvokeServer()
+        end)
+    end
+    return self.serverType
+end
+
 -- Private servers are left out: they cannot be joined by id.
 function library:RememberServer()
-    local ok, kind = pcall(function()
-        return game:GetService('RobloxReplicatedStorage'):WaitForChild('GetServerType', 10):InvokeServer()
-    end)
-    if not ok or kind ~= 'StandardServer' then return end
+    if self:ServerType() ~= 'StandardServer' then return end
     local list = self:RecentServers()
     for i = #list, 1, -1 do
         if list[i].id == game.JobId then table.remove(list, i) end
@@ -5173,140 +5181,156 @@ function library:JoinNewServer()
     end)
 end
 
-function library:CreateSettingsTab(menu)
-    local settingsTab = menu:AddTab('Settings', 999);
-    local configSection = settingsTab:AddSection('Config', 2, 2);
-    local mainSection = settingsTab:AddSection('Main', 1, 3);
+-- Goes back to the same server after a disconnect, with the settings that were on. defaults: see CreateSettingsTab.
+function library:AddAutoRejoin(section, defaults)
+    local teleport, gui = game:GetService('TeleportService'), game:GetService('GuiService')
+    local folder = self.cheatname..'/'..self.gamename
+    local file, resume = folder..'/rejoin-'..localplayer.Name..'.json', 'rejoin-'..localplayer.Name
+    local recent, busy, failed, unloaded = {}, false, nil, false
+    local status, toggle, linkBox
 
-    configSection:AddBox({text = 'Config Name', flag = 'configinput'})
-    configSection:AddList({text = 'Config', flag = 'selectedconfig'})
-
-    local function refreshConfigs()
-        library.options.selectedconfig:ClearValues();
-        for _,v in next, listfiles(self.cheatname..'/'..self.gamename..'/configs') do
-            local ext = '.'..v:split('.')[#v:split('.')];
-            if ext == self.fileext then
-                library.options.selectedconfig:AddValue(v:split('\\')[#v:split('\\')]:sub(1,-#ext-1))
-            end
-        end
+    -- Roblox refuses to join a private server by its id, so that takes the link's code and the launcher.
+    local function linkCode()
+        local link = linkBox.input:gsub('%s', '')
+        return link:match('privateServerLinkCode=([%w_%-]+)') or link:match('^%d+$')
     end
-
-    local activeText, globalText
-    local function refreshAutoload()
-        local own = library:GetConfig(library:GetUserConfigName()) ~= nil
-        local global = library:GetGlobalAutoload()
-        activeText:SetText(localplayer.Name .. ' uses: ' .. (own and 'own config' or global and 'global config' or 'no config'))
-        globalText:SetText('Global config: ' .. (global or 'none'))
+    local function idle()
+        if not (status and toggle and linkBox) or busy then return end
+        if linkBox.input:find('%S') and not linkCode() then
+            status:SetText('That link has no privateServerLinkCode. Open it in a browser and copy the address from there.')
+        elseif not toggle.state then status:SetText('Status: off')
+        elseif self.serverType and self.serverType ~= 'StandardServer' and not linkCode() then
+            status:SetText('Status: private server, paste its link to rejoin it')
+        else status:SetText('Status: ready') end
     end
-    local function saveAs(name, label)
-        local ok = library:SaveConfig(name, true)
-        refreshConfigs()
-        if ok then
-            library.options.selectedconfig:Select(name, true)
-        end
-        library:SendNotification(ok and ('Saved ' .. label) or ('Could not save ' .. label), 3)
-        return ok
-    end
+    toggle = section:AddToggle({text = 'Auto Rejoin', flag = 'auto_rejoin', state = defaults.autoRejoin == true, callback = idle,
+        tooltip = 'After a disconnect, goes back to the same server and turns on what was running. Stops after 5 rejoins in 30 minutes.'})
+    linkBox = section:AddBox({text = 'Private Server Link', flag = 'server_link', input = defaults.serverLink or '', callback = idle,
+        tooltip = 'Only needed for private servers. Must contain privateServerLinkCode=. Open a roblox.com/share link in a browser to get it.'})
+    status = section:AddText({text = 'Status: off'})
+    idle()
+    task.spawn(function() self:ServerType() if not unloaded then idle() end end)
 
-    activeText = configSection:AddText({text = ''})
-    globalText = configSection:AddText({text = ''})
-    configSection:AddButton({text = 'Save for Me', confirm = false, callback = function()
-        saveAs(library:GetUserConfigName(), 'config for ' .. localplayer.Name)
-        refreshAutoload()
-    end}):AddButton({text = 'Save as Global', confirm = true, callback = function()
-        local name = library:GetGlobalAutoload() or 'global'
-        if saveAs(name, 'global config') then
-            library:SetAutoload(name)
-        end
-        refreshAutoload()
-    end})
-    configSection:AddButton({text = 'Use Global (delete mine)', confirm = true, callback = function()
-        local own = library:GetUserConfigName()
-        if library:GetConfig(own) then
-            delfile(self.cheatname..'/'..self.gamename..'/configs/'..own..self.fileext);
-            refreshConfigs()
-        end
-        local global = library:GetGlobalAutoload()
-        if global then
-            library:LoadConfig(global)
-            library.options.selectedconfig:Select(global, true)
-        end
-        refreshAutoload()
-    end})
-
-    configSection:AddButton({text = 'Load', confirm = false, callback = function()
-        library:LoadConfig(library.flags.selectedconfig);
-    end}):AddButton({text = 'Save', confirm = true, callback = function()
-        library:SaveConfig(library.flags.selectedconfig);
-    end})
-
-    configSection:AddButton({text = 'Create', confirm = false, callback = function()
-        if library.flags.configinput == "" then 
-            return
-        end
-        if library:GetConfig(library.flags.configinput) then
-            return
-        end
-        writefile(self.cheatname..'/'..self.gamename..'/configs/'..library.flags.configinput.. self.fileext, http:JSONEncode({}));
-        refreshConfigs()
-    end}):AddButton({text = 'Delete', confirm = true, callback = function()
-        if library:GetConfig(library.flags.selectedconfig) then
-            delfile(self.cheatname..'/'..self.gamename..'/configs/'..library.flags.selectedconfig.. self.fileext);
-            refreshConfigs()
-            refreshAutoload()
-        end
-    end})
-
-    configSection:AddButton({text = 'Set as Global', confirm = false, callback = function()
-        local name = library.flags.selectedconfig
-        if type(name) == 'string' and library:GetConfig(name) then
-            library:SetAutoload(name)
-            refreshAutoload()
-        end
-    end}):AddButton({text = 'Clear Global', confirm = false, callback = function()
-        library:SetAutoload('')
-        refreshAutoload()
-    end})
-
-    refreshAutoload()
-    refreshConfigs()
-
-    -- Load the autoload config once the calling script has finished building its options.
-    if not library.noAutoload then
-        task.delay(1, function()
-            local name = library:GetAutoload()
-            if name then
-                library:LoadConfig(name)
-                library.options.selectedconfig:Select(name, true)
-                library:SendNotification('Loaded config: ' .. name, 3)
-            end
+    local function save(pending, why)
+        pcall(function()
+            writefile(file, http:JSONEncode({pending = pending, at = os.time(), job = game.JobId, times = recent, why = why}))
         end)
     end
+    local function forget() pcall(delfile, folder..'/configs/'..resume..self.fileext) end
 
-    mainSection:AddBind({text = 'Open / Close', flag = 'togglebind', nomouse = true, noindicator = true, bind = Enum.KeyCode.RightShift, callback = function()
-        library:SetOpen(not library.open)
-    end});
+    -- Arriving: put back what was on before the disconnect or the hop.
+    local ok, was = pcall(function() return isfile(file) and http:JSONDecode(readfile(file)) end)
+    if ok and type(was) == 'table' then
+        for _,t in next, was.times or {} do
+            if os.time() - t < 1800 then table.insert(recent, t) end
+        end
+        if was.pending and os.time() - (was.at or 0) < 900 then
+            task.delay(3, function() -- after the normal config has loaded
+                if not unloaded then
+                    self:LoadConfig(resume)
+                    status:SetText('Status: '..(was.job == game.JobId and 'back in the same server' or 'joined another server'))
+                end
+                forget()
+            end)
+        elseif was.pending then forget() end
+        save()
+    end
 
-    mainSection:AddButton({text = 'Rejoin Server', confirm = true, callback = function()
-        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId);
-    end})
+    utility:Connection(self.unloaded, function() unloaded = true end)
+    utility:Connection(teleport.TeleportInitFailed, function(who, result, msg)
+        if who == localplayer then failed = result.Name..' '..tostring(msg) end
+    end)
 
-    mainSection:AddButton({text = 'Join New Server', confirm = true, callback = function()
+    -- byHand: one try, and it does not count towards the limit.
+    function self:Rejoin(why, byHand)
+        if busy or self.hopping then return end
+        local function stop(text)
+            status:SetText('Status: '..text)
+            if byHand then self:SendNotification('Could not rejoin: '..text, 5) end
+        end
+        if not byHand and #recent >= 5 then return stop('stopped, 5 rejoins in 30 minutes') end
+        -- Unknown counts as private, so a private server is never swapped for a public one.
+        local private = self:ServerType() ~= 'StandardServer'
+        if private and not linkCode() then return stop('a private server needs its link') end
+        busy = true
+        self:SaveConfig(resume, true)
+        if not byHand then table.insert(recent, os.time()) end
+        for try = 1, byHand and 1 or 30 do
+            status:SetText('Status: rejoining, try '..try..' ('..why..')')
+            save(true, why)
+            failed = nil
+            local sent, err = pcall(function()
+                if private then
+                    game:GetService('ExperienceService'):LaunchExperience({placeId = game.PlaceId, linkCode = linkCode(), referralPage = ''})
+                elseif try > 3 then teleport:Teleport(game.PlaceId, localplayer)
+                else teleport:TeleportToPlaceInstance(game.PlaceId, game.JobId, localplayer) end
+            end)
+            if not sent then failed = tostring(err) end
+            local t = os.clock()
+            repeat task.wait(0.5) until failed or unloaded or os.clock() - t > 45
+            if unloaded then return end
+            warn('[ui-lib] rejoin try '..try..': '..tostring(failed or 'no answer'))
+            if not byHand then
+                task.wait(math.min(5 * try, 60))
+                if unloaded then return end
+                if not toggle.state then break end
+            end
+        end
+        busy = false
+        save()
+        forget()
+        stop(tostring(failed or 'no answer'))
+    end
+
+    -- Hopping to another server keeps the settings too.
+    self.onHop = function(leaving)
+        if leaving then self:SaveConfig(resume, true) end
+        save(leaving or nil, 'new server')
+        if not leaving then forget() end
+    end
+
+    utility:Connection(gui.ErrorMessageChanged, function()
+        if self.hopping or busy or not toggle.state then return end
+        -- 256 to 768 are disconnects; from 769 on they are failed teleports, which Rejoin retries itself.
+        local code = gui:GetErrorCode()
+        if code.Value < 256 or code.Value > 768 then return end
+        -- Signed in somewhere else: going back would throw the other device out.
+        if code.Name:find('Duplicate') or code.Value == 273 then
+            status:SetText('Status: not rejoining, this account joined from another device')
+            return
+        end
+        task.wait(5)
+        if not unloaded and toggle.state then self:Rejoin(code.Name) end
+    end)
+end
+
+-- defaults (optional): autoRejoin = true turns Auto Rejoin on, serverLink = private server link. A loaded config wins.
+function library:CreateSettingsTab(menu, defaults)
+    local settingsTab = menu:AddTab('Settings', 999);
+    local serverSection = settingsTab:AddSection('Server', 1, 1);
+    local rejoinSection = settingsTab:AddSection('Auto Rejoin', 1, 2);
+    local configSection = settingsTab:AddSection('Config', 2, 1);
+    local menuSection = settingsTab:AddSection('Menu', 2, 2);
+    local function note(text) library:SendNotification(text, 4) end
+
+    -- ----- server -----
+    serverSection:AddButton({text = 'Rejoin', confirm = true, tooltip = 'Leaves and comes back to this server, with your settings', callback = function()
+        task.spawn(library.Rejoin, library, 'by hand', true)
+    end}):AddButton({text = 'New Server', confirm = true, tooltip = 'Joins another public server, with your settings', callback = function()
         library:JoinNewServer()
     end})
-    mainSection:AddToggle({text = 'Always Join New Server', flag = 'always_new_server', state = true,
-        tooltip = 'Join New Server skips every server you were in during the last 24 hours. Off: only the one you are in now.'})
+    serverSection:AddToggle({text = 'Skip Recent Servers', flag = 'always_new_server', state = true,
+        tooltip = 'New Server skips every server you were in during the last 24 hours. Off: only the one you are in now.'})
+
+    local function join(id, missing)
+        if not id then note(missing)
+        elseif id == game.JobId then note('You are in that server now')
+        else library:JoinServers({id}) end
+    end
     local recentIds, recentList = {}, nil
-    recentList = mainSection:AddList({text = 'Recent Servers', tooltip = 'Public servers you were in during the last 24 hours, newest first', values = {}})
-    mainSection:AddButton({text = 'Join Selected Server', confirm = true, callback = function()
-        local id = recentIds[recentList.selected]
-        if not id then
-            library:SendNotification('Pick a server from the list first', 3)
-        elseif id == game.JobId then
-            library:SendNotification('You are in that server now', 3)
-        else
-            library:JoinServers({id})
-        end
+    recentList = serverSection:AddList({text = 'Recent Servers', tooltip = 'Public servers you were in during the last 24 hours, newest first', values = {}})
+    serverSection:AddButton({text = 'Join Selected', confirm = true, callback = function()
+        join(recentIds[recentList.selected], 'Pick a server from the list first')
     end})
     task.spawn(function()
         library:RememberServer()
@@ -5318,34 +5342,122 @@ function library:CreateSettingsTab(menu)
         recentList:Select(recentList.values[1] or 'none yet', true)
     end)
 
-    mainSection:AddButton({text = 'Copy Join Script', callback = function()
-        setclipboard(([[game:GetService("TeleportService"):TeleportToPlaceInstance(%s, "%s")]]):format(game.PlaceId, game.JobId))
+    local serverCode
+    serverSection:AddBox({text = 'Server Code', tooltip = 'Paste a server code and press Enter, then Join Code', callback = function(str)
+        serverCode = str:match('%x+%-%x+%-%x+%-%x+%-%x+')
+        if str:find('%S') and not serverCode then note('That is not a server code') end
+    end})
+    serverSection:AddButton({text = 'Join Code', confirm = true, callback = function()
+        join(serverCode, 'Paste a server code first, then press Enter')
+    end}):AddButton({text = 'Copy Mine', tooltip = 'Copies the code of the server you are in', callback = function()
+        setclipboard(game.JobId)
+        note('Copied the code of this server')
     end})
 
-    mainSection:AddButton({text = 'Unload', confirm = true, callback = function()
-        library:Unload();
+    -- ----- auto rejoin -----
+    library:AddAutoRejoin(rejoinSection, defaults or {})
+
+    -- ----- config -----
+    local folder = self.cheatname..'/'..self.gamename..'/configs'
+    local usesText, configList, nameBox
+    local function refresh(pick)
+        local own, global = library:GetConfig(library:GetUserConfigName()) ~= nil, library:GetGlobalAutoload()
+        usesText:SetText('In use: '..(own and 'your own' or global and 'global' or 'none')..'\nGlobal: '..(global or 'none'))
+        configList:ClearValues();
+        for _,v in next, listfiles(folder) do
+            local name = v:match('[^/\\]+$')
+            -- rejoin-<name> only carries the settings over to the next server
+            if name:sub(-#self.fileext) == self.fileext and name:sub(1, 7) ~= 'rejoin-' then
+                configList:AddValue(name:sub(1, -#self.fileext - 1))
+            end
+        end
+        if pick then configList:Select(pick, true) end
+    end
+    local function saveAs(name)
+        local ok = library:SaveConfig(name, true)
+        note((ok and 'Saved ' or 'Could not save ')..name)
+        return ok
+    end
+    -- Name picked in the list, or nil with a message.
+    local function picked()
+        local name = configList.selected
+        if type(name) == 'string' and name ~= '' and library:GetConfig(name) then return name end
+        note('Pick a config from the list first')
+    end
+
+    usesText = configSection:AddText({text = ''})
+    configSection:AddButton({text = 'Save for Me', tooltip = 'Saves for this account only', callback = function()
+        local name = library:GetUserConfigName()
+        saveAs(name)
+        refresh(name)
+    end}):AddButton({text = 'Save Global', confirm = true, tooltip = 'Saves for every account without its own config', callback = function()
+        local name = library:GetGlobalAutoload() or 'global'
+        if saveAs(name) then library:SetAutoload(name) end
+        refresh(name)
+    end})
+    configSection:AddButton({text = 'Delete Mine, Use Global', confirm = true, callback = function()
+        local own, global = library:GetUserConfigName(), library:GetGlobalAutoload()
+        if library:GetConfig(own) then delfile(folder..'/'..own..self.fileext) end
+        if global then library:LoadConfig(global) end
+        refresh(global)
     end})
 
-    mainSection:AddSeparator({text = 'Keybinds'});
-    mainSection:AddToggle({text = 'Keybind Indicator', flag = 'keybind_indicator', tooltip = 'Drag it to move it while the menu is open', callback = function(bool)
-        library.keyIndicator:SetEnabled(bool);
+    configSection:AddSeparator({text = 'All Configs'})
+    configList = configSection:AddList({text = 'Config', flag = 'selectedconfig'})
+    configSection:AddButton({text = 'Load', callback = function()
+        local name = picked()
+        if name then note((library:LoadConfig(name) and 'Loaded ' or 'Could not load ')..name) end
+    end}):AddButton({text = 'Overwrite', confirm = true, tooltip = 'Saves the current settings into the picked config', callback = function()
+        local name = picked()
+        if name then saveAs(name) end
     end})
+    configSection:AddButton({text = 'Set Global', tooltip = 'Accounts without their own config load the picked one', callback = function()
+        local name = picked()
+        if name then library:SetAutoload(name) refresh(name) end
+    end}):AddButton({text = 'Clear Global', callback = function()
+        local name = configList.selected
+        library:SetAutoload('')
+        refresh(name)
+    end})
+    configSection:AddButton({text = 'Delete', confirm = true, callback = function()
+        local name = picked()
+        if name then
+            delfile(folder..'/'..name..self.fileext)
+            refresh()
+            note('Deleted '..name)
+        end
+    end})
+    nameBox = configSection:AddBox({text = 'New Config Name', flag = 'configinput', tooltip = 'Type a name and press Enter, then Create'})
+    configSection:AddButton({text = 'Create', tooltip = 'Saves the current settings under the new name', callback = function()
+        local name = nameBox.input:gsub('[^%w _%-]', '')
+        if name == '' then note('Type a name first, then press Enter')
+        elseif library:GetConfig(name) then note(name..' already exists')
+        else saveAs(name) refresh(name) end
+    end})
+    refresh()
 
-    mainSection:AddSeparator({text = 'Watermark'})
-    mainSection:AddToggle({text = 'Enabled', flag = 'watermark_enabled'});
-    mainSection:AddList({text = 'Position', flag = 'watermark_pos', selected = 'Custom', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
-        library.watermark.lock = val;
-    end})
+    -- Load the autoload config once the calling script has finished building its options.
+    if not library.noAutoload then
+        task.delay(1, function()
+            local name = library:GetAutoload()
+            if name then
+                library:LoadConfig(name)
+                configList:Select(name, true)
+                note('Loaded config: '..name)
+            end
+        end)
+    end
+
+    -- ----- menu -----
+    menuSection:AddBind({text = 'Open / Close', flag = 'togglebind', nomouse = true, noindicator = true, bind = Enum.KeyCode.RightShift, callback = function()
+        library:SetOpen(not library.open)
+    end});
 
     local themeStrings = {};
     for _,v in next, library.themes do
         table.insert(themeStrings, v.name)
     end
-    local themeSection = settingsTab:AddSection('Theme', 2, 1);
-    local setByPreset = false
-
-    themeSection:AddList({text = 'Presets', flag = 'preset_theme', values = themeStrings, callback = function(newTheme)
-        setByPreset = true
+    menuSection:AddList({text = 'Theme', flag = 'preset_theme', values = themeStrings, callback = function(newTheme)
         for _,v in next, library.themes do
             if v.name == newTheme then
                 for x, d in pairs(library.options) do
@@ -5357,8 +5469,18 @@ function library:CreateSettingsTab(menu)
                 break
             end
         end
-        setByPreset = false
     end}):Select('Default');
+
+    menuSection:AddToggle({text = 'Show Keybinds', flag = 'keybind_indicator', tooltip = 'Drag it to move it while the menu is open', callback = function(bool)
+        library.keyIndicator:SetEnabled(bool);
+    end})
+    menuSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled'});
+    menuSection:AddList({text = 'Watermark Position', flag = 'watermark_pos', selected = 'Custom', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
+        library.watermark.lock = val;
+    end})
+    menuSection:AddButton({text = 'Unload', confirm = true, callback = function()
+        library:Unload();
+    end})
 
     return settingsTab;
 end
