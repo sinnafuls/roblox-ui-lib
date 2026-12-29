@@ -305,19 +305,6 @@ local blacklistedKeys = {
     Enum.KeyCode.Escape
 }
 
-local whitelistedBoxKeys = {
-    Enum.KeyCode.Zero,
-    Enum.KeyCode.One,
-    Enum.KeyCode.Two,
-    Enum.KeyCode.Three,
-    Enum.KeyCode.Four,
-    Enum.KeyCode.Five,
-    Enum.KeyCode.Six,
-    Enum.KeyCode.Seven,
-    Enum.KeyCode.Eight,
-    Enum.KeyCode.Nine
-}
-
 local keyNames = {
     [Enum.KeyCode.LeftControl] = 'LCTRL';
     [Enum.KeyCode.RightControl] = 'RCTRL';
@@ -801,6 +788,39 @@ function library:init()
     utility:Connection(library.unloaded, function()
         screenGui:Destroy()
     end)
+
+    -- Keyboard input through an unseen TextBox, so paste, held keys and any layout work.
+    -- onChange(text) on every edit, onDone(text, cancelled) once; returns a function that cancels.
+    function self:Type(text, onChange, onDone)
+        local entry = Instance.new('TextBox');
+        entry.Size = newUDim2(0,1,0,1);
+        entry.BackgroundTransparency = 1;
+        entry.TextTransparency = 1;
+        entry.ClearTextOnFocus = false;
+        entry.Text = text;
+        entry.Parent = screenGui;
+        local over = false;
+        local function finish(cancelled)
+            if over then return end
+            over = true;
+            local final = entry.Text;
+            entry:Destroy();
+            onDone(final, cancelled);
+        end
+        entry:GetPropertyChangedSignal('Text'):Connect(function()
+            if not over then onChange(entry.Text) end
+        end)
+        entry.FocusLost:Connect(function(_, input)
+            finish(input ~= nil and input.KeyCode == Enum.KeyCode.Escape);
+        end)
+        task.spawn(function()
+            task.wait(); -- the click that opened it would take the focus away again
+            if over then return end
+            entry:CaptureFocus();
+            entry.CursorPosition = #entry.Text + 1;
+        end)
+        return function() finish(true) end
+    end
 
     utility:Connection(inputservice.InputBegan, function(input, gpe)
         if self.hasInit then
@@ -1912,92 +1932,164 @@ function library:init()
 
             end
 
+            -- Lists longer than this get a search field on top.
+            window.dropdown.searchFrom = 12;
+            window.dropdown.query = '';
+
+            do
+                local objs = window.dropdown.objects;
+                local z = library.zindexOrder.dropdown;
+                objs.searchBorder = utility:Draw('Square', {
+                    Visible = false;
+                    Position = newUDim2(0,2,0,2);
+                    Size = newUDim2(1,-4,0,18);
+                    ThemeColor = 'Option Border 1';
+                    ZIndex = z+1;
+                    Parent = objs.background;
+                })
+                objs.search = utility:Draw('Square', {
+                    Position = newUDim2(0,1,0,1);
+                    Size = newUDim2(1,-2,1,-2);
+                    ThemeColor = 'Option Background';
+                    ZIndex = z+2;
+                    Parent = objs.searchBorder;
+                })
+                objs.searchText = utility:Draw('Text', {
+                    Position = newUDim2(0,3,0,1);
+                    ThemeColor = 'Option Text 2';
+                    Text = '';
+                    Size = 13;
+                    Font = 2;
+                    ZIndex = z+3;
+                    Parent = objs.search;
+                })
+                local function paint(typing)
+                    local query = window.dropdown.query;
+                    objs.searchText.Text = typing and query .. '|' or query == '' and 'Search...' or query;
+                    objs.searchBorder.ThemeColor = typing and 'Accent' or 'Option Border 1';
+                end
+                window.dropdown.paintSearch = paint;
+                utility:Connection(objs.search.MouseButton1Down, function()
+                    local list = window.dropdown.selected;
+                    paint(true);
+                    library:Type(window.dropdown.query, function(str)
+                        if window.dropdown.selected ~= list then return end
+                        window.dropdown.query = str;
+                        window.dropdown:Refresh();
+                        paint(true);
+                    end, function()
+                        paint(false);
+                    end)
+                end)
+            end
+
             function window.dropdown:Refresh()
-                if self.selected ~= nil then
-                    local list = self.selected
-                    for idx, value in next, list.values do
-                        local valueObject = self.objects.values[idx]
-                        if valueObject == nil then
-                            valueObject = {};
-                            valueObject.background = utility:Draw('Square', {
-                                Size = newUDim2(1,-4,0,18);
-                                Color = Color3.new(.25,.25,.25);
-                                Transparency = 0;
-                                ZIndex = library.zindexOrder.dropdown+1;
-                                Parent = self.objects.background;
-                            })
-                            valueObject.text = utility:Draw('Text', {
-                                Position = newUDim2(0,3,0,1);
-                                ThemeColor = 'Option Text 2';
-                                Text = tostring(value);
-                                Size = 13;
-                                Font = 2;
-                                ZIndex = library.zindexOrder.dropdown+2;
-                                Parent = valueObject.background;
-                            })
-                            valueObject.connection = utility:Connection(valueObject.background.MouseButton1Down, function()
-                                local currentList = self.selected
-                                if currentList then
-                                    local val = currentList.values[idx]
-                                    local currentSelected = currentList.selected;
-                                    local newSelected = currentList.multi and {} or val;
-                                    
-                                    if currentList.multi then
-                                        for i,v in next, currentSelected do
-                                            if v == "none" then continue end
-                                            newSelected[i] = v;
-                                        end
-                                        if table.find(newSelected, val) then
-                                            table.remove(newSelected, table.find(newSelected, val));
-                                        else
-                                            table.insert(newSelected, val)
-                                        end
-                                    end
+                local list = self.selected
+                if list == nil then return end
 
-                                    currentList:Select(newSelected);
-                                    if not currentList.multi then
-                                        currentList.open = false;
-                                        currentList.objects.openText.Text = '+';
-                                        window.dropdown.selected = nil;
-                                        window.dropdown.objects.background.Visible = false;
-                                    end
+                local shown, query = {}, self.query:lower();
+                for _, value in next, list.values do
+                    if query == '' or tostring(value):lower():find(query, 1, true) then
+                        table.insert(shown, value)
+                    end
+                end
 
-                                    for idx, val in next, currentList.values do
-                                        local valueObj = self.objects.values[idx]
-                                        if valueObj then
-                                            valueObj.background.Transparency = (typeof(newSelected) == 'table' and table.find(newSelected, val) or newSelected == val) and 1 or 0
-                                        end
-                                    end
-
+                for idx in next, shown do
+                    if self.objects.values[idx] == nil then
+                        local valueObject = {};
+                        valueObject.background = utility:Draw('Square', {
+                            Color = Color3.new(.25,.25,.25);
+                            Transparency = 0;
+                            ZIndex = library.zindexOrder.dropdown+1;
+                            Parent = self.objects.background;
+                        })
+                        valueObject.text = utility:Draw('Text', {
+                            Position = newUDim2(0,3,0,1);
+                            ThemeColor = 'Option Text 2';
+                            Size = 13;
+                            Font = 2;
+                            ZIndex = library.zindexOrder.dropdown+2;
+                            Parent = valueObject.background;
+                        })
+                        valueObject.connection = utility:Connection(valueObject.background.MouseButton1Down, function()
+                            local currentList, val = self.selected, valueObject.value;
+                            if not currentList or val == nil then return end
+                            local newSelected = val;
+                            if currentList.multi then
+                                newSelected = {};
+                                for _,v in next, currentList.selected do
+                                    if v ~= "none" then table.insert(newSelected, v) end
                                 end
-                            end)
-                            self.objects.values[idx] = valueObject
-                        end
+                                local at = table.find(newSelected, val);
+                                if at then
+                                    table.remove(newSelected, at);
+                                else
+                                    table.insert(newSelected, val);
+                                end
+                            end
+                            currentList:Select(newSelected);
+                            if currentList.multi then
+                                self:Mark();
+                            else
+                                currentList.open = false;
+                                currentList.objects.openText.Text = '+';
+                                self.selected = nil;
+                                self.objects.background.Visible = false;
+                            end
+                        end)
+                        self.objects.values[idx] = valueObject
                     end
+                end
 
-                    for idx, val in next, list.values do
-                        local valueObj = self.objects.values[idx]
-                        if valueObj then
-                            valueObj.background.Transparency = (typeof(list.selected) == 'table' and table.find(list.selected, val) or list.selected == val) and 1 or 0
-                        end
+                -- As many columns as it takes to stay on the screen. They stack to the right, and move left as far
+                -- as needed when the menu is near the right edge; a list with more room above it opens upwards.
+                local ROW, holder, vp = 20, list.objects.holder.Object, workspace.CurrentCamera.ViewportSize;
+                local searching = #list.values > self.searchFrom;
+                local head = searching and ROW + 2 or 2;
+                local colW = holder.Size.X - 6;
+                local below = vp.Y - (holder.Position.Y + holder.Size.Y) - 8;
+                local above = holder.Position.Y - 8;
+                -- Sized for the whole list, so it does not jump around while you search.
+                local up = #list.values * ROW + head > below and above > below;
+                local fit = math.max(floor(((up and above or below) - head) / ROW), 1);
+                local rows = math.min(fit, 20);
+                local maxCols = math.max(floor((vp.X - 8) / colW), 1);
+                if math.ceil(#list.values / rows) > maxCols then
+                    rows = math.ceil(#list.values / maxCols);
+                end
+                local cols = math.max(math.ceil(#list.values / rows), 1);
+                local x = holder.Position.X + 3;
+                local shift = math.max(math.min(0, vp.X - 4 - (x + cols * colW)), 4 - x);
+                local height = head + math.min(#list.values, rows) * ROW;
+
+                self.objects.background.Size = newUDim2(0, cols * colW, 0, height);
+                self.objects.background.Position = newUDim2(0, 3 + shift, up and 0 or 1, up and -height or 0);
+                self.objects.searchBorder.Visible = searching;
+                if searching then self.paintSearch(false) end
+
+                for idx, obj in next, self.objects.values do
+                    local value = shown[idx];
+                    obj.value = value;
+                    obj.background.Visible = value ~= nil;
+                    if value ~= nil then
+                        obj.background.Size = newUDim2(0, colW - 4, 0, 18);
+                        obj.background.Position = newUDim2(0, 2 + floor((idx - 1) / rows) * colW, 0, head + (idx - 1) % rows * ROW);
+                        obj.text.Text = tostring(value);
                     end
+                end
+                self:Mark();
+            end
 
-                    local y,padding = 2,2
-                    for idx, obj in next, self.objects.values do
-                        local valueStr = list.values[idx]
-                        obj.background.Visible = valueStr ~= nil
-                        if valueStr ~= nil then
-                            obj.background.Position = newUDim2(0,2,0,y);
-                            obj.text.Text = valueStr;
-                            y = y + obj.background.Object.Size.Y + padding;
-                        end
+            function window.dropdown:Mark()
+                local selected = self.selected and self.selected.selected;
+                for _, obj in next, self.objects.values do
+                    if obj.value ~= nil then
+                        local on = selected == obj.value or typeof(selected) == 'table' and table.find(selected, obj.value) ~= nil;
+                        obj.background.Transparency = on and 1 or 0;
                     end
-
-                    self.objects.background.Size = newUDim2(1,-6,0,y);    
-
                 end
             end
-        
+
             window.dropdown:Refresh();
         end
         -------------------------
@@ -3056,6 +3148,7 @@ function library:init()
                                     list.open = true;
                                     objs.openText.Text = '-';
                                     window.dropdown.selected = list;
+                                    window.dropdown.query = '';
                                     window.dropdown.objects.background.Visible = true;
                                     window.dropdown.objects.background.Parent = objs.holder;
                                     window.dropdown:Refresh();
@@ -4041,19 +4134,7 @@ function library:init()
                             if box.focused then
                                 box:ReleaseFocus();
                             else
-                                -- Only while typing: keys go to the box, not your character.
-                                actionservice:BindAction(
-                                    'TypingFreeze',
-                                    function()
-                                        return Enum.ContextActionResult.Sink
-                                    end,
-                                    false,
-                                    unpack(Enum.PlayerActions:GetEnumItems())
-                                )
                                 box:CaptureFocus(inputservice:IsKeyDown(Enum.KeyCode.LeftControl));
-                                if inputservice:IsKeyDown(Enum.KeyCode.LeftControl) then
-                                    objs.inputText.Text = '';
-                                end
                             end
                         end)
 
@@ -4067,10 +4148,20 @@ function library:init()
                         end
                     end
 
+                    -- Only the end of a text that is wider than the box is drawn.
+                    function box:Show(str)
+                        local label = self.objects.inputText;
+                        label.Text = str;
+                        while #str > 1 and label.TextBounds.X > self.objects.background.Object.Size.X - 6 do
+                            str = str:sub(2);
+                            label.Text = str;
+                        end
+                    end
+
                     function box:SetInput(str, nocallback)
                         if typeof(str) == 'string' then
                             self.input = str;
-                            self.objects.inputText.Text = str;
+                            self:Show(str);
                             if not nocallback then
                                 self.callback(str);
                             end
@@ -4080,76 +4171,28 @@ function library:init()
                         end
                     end
 
-                    local c
-                    local input = box.input;
+                    local cancel
                     function box:CaptureFocus(clear)
-                        box.focused = true
-
-                        if clear then
-                            input = '';
-                        end
-
+                        if box.focused then return end
+                        box.focused = true;
                         self.objects.inputText.ThemeColor = 'Option Text 1';
-                        c = utility:Connection(inputservice.InputBegan, function(inp)
-                            if inp.KeyCode == Enum.KeyCode.Return or inp.UserInputType == Enum.UserInputType.MouseButton1 then
-                                box:ReleaseFocus(true);
-                            elseif inp.KeyCode == Enum.KeyCode.Escape then
-                                input = self.input
-                                self.objects.inputText.Text = input;
-                                box:ReleaseFocus();
-                            elseif inp.KeyCode == Enum.KeyCode.Backspace then
-                                input = input:sub(1,-2);
-                                self.objects.inputText.Text = input;
-                            elseif #inp.KeyCode.Name == 1 or table.find(whitelistedBoxKeys, inp.KeyCode) or inp.KeyCode.Name == 'Space' or inp.KeyCode.Name == 'Minus' or inp.KeyCode.Name == 'Equals' or inp.KeyCode.Name == 'Backquote' then
-                                local wlIdx = table.find(whitelistedBoxKeys, inp.KeyCode)
-                                local keyString = inp.KeyCode.Name == 'Space' and ' ' or inp.KeyCode.Name == 'Minus' and '_' or inp.KeyCode.Name == 'Equals' and '+' or inp.KeyCode.Name == 'Backquote' and '~' or wlIdx ~= nil and tostring(wlIdx-1) or inp.KeyCode.Name
-                                if not (inputservice:IsKeyDown(Enum.KeyCode.LeftShift) and not inputservice:IsKeyDown(Enum.KeyCode.RightShift)) then
-                                    keyString = keyString:lower();
-                                    if inp.KeyCode.Name == 'Minus' then
-                                        keyString = '-'
-                                    elseif inp.KeyCode.Name == 'Equals' then
-                                        keyString = '='
-                                    elseif inp.KeyCode.Name == 'Backquote' then
-                                        keyString = '`'
-                                    end
-                                else
-                                    if keyString == '1' then
-                                        keyString = '!'
-                                    elseif keyString == '2' then
-                                        keyString = '@'
-                                    elseif keyString == '3' then
-                                        keyString = '#'
-                                    elseif keyString == '4' then
-                                        keyString = '$'
-                                    elseif keyString == '5' then
-                                        keyString = '%'
-                                    elseif keyString == '6' then
-                                        keyString = '^'
-                                    elseif keyString == '7' then
-                                        keyString = '&'
-                                    elseif keyString == '8' then
-                                        keyString = '*'
-                                    elseif keyString == '9' then
-                                        keyString = '('
-                                    elseif keyString == '0' then
-                                        keyString = ')'
-                                    end
-                                end
-                                input = input..keyString;
-                                self.objects.inputText.Text = input;
+                        if clear then box:Show('') end
+                        cancel = library:Type(clear and '' or box.input, function(str)
+                            box:Show(str);
+                        end, function(str, cancelled)
+                            box.focused = false;
+                            cancel = nil;
+                            self.objects.inputText.ThemeColor = 'Option Text 2';
+                            if cancelled then
+                                box:Show(box.input);
+                            else
+                                box:SetInput((str:gsub('[\r\n]', '')));
                             end
                         end)
-
                     end
 
-                    function box:ReleaseFocus(apply)
-                        box.focused = false;
-                        actionservice:UnbindAction('TypingFreeze');
-                        self.objects.inputText.ThemeColor = 'Option Text 2';
-                        if apply then
-                            box:SetInput(input);
-                        end
-                        if c then c:Disconnect(); c = nil end
+                    function box:ReleaseFocus()
+                        if cancel then cancel() end
                     end
 
                     tooltip(box);
@@ -4463,6 +4506,7 @@ function library:init()
                                 list.open = true;
                                 objs.openText.Text = '-';
                                 window.dropdown.selected = list;
+                                window.dropdown.query = '';
                                 window.dropdown.objects.background.Visible = true;
                                 window.dropdown.objects.background.Parent = objs.holder;
                                 window.dropdown:Refresh();
