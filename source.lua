@@ -5060,6 +5060,119 @@ function library:init()
 
 end
 
+-- ----- servers -----
+-- Public servers this account was in during the last day, newest first: { {id = JobId, at = os.time()}, ... }
+function library:ServerFile()
+    return self.cheatname..'/'..self.gamename..'/servers-'..localplayer.Name..'.json'
+end
+
+function library:RecentServers()
+    local ok, saved = pcall(function() return http:JSONDecode(readfile(self:ServerFile())) end)
+    local out = {}
+    for _,v in next, ok and type(saved) == 'table' and saved or {} do
+        if type(v) == 'table' and type(v.id) == 'string' and os.time() - (tonumber(v.at) or 0) < 86400 then
+            table.insert(out, v)
+        end
+    end
+    return out
+end
+
+-- Private servers are left out: they cannot be joined by id.
+function library:RememberServer()
+    local ok, kind = pcall(function()
+        return game:GetService('RobloxReplicatedStorage'):WaitForChild('GetServerType', 10):InvokeServer()
+    end)
+    if not ok or kind ~= 'StandardServer' then return end
+    local list = self:RecentServers()
+    for i = #list, 1, -1 do
+        if list[i].id == game.JobId then table.remove(list, i) end
+    end
+    table.insert(list, 1, {id = game.JobId, at = os.time()})
+    while #list > 100 do table.remove(list) end
+    pcall(function() writefile(self:ServerFile(), http:JSONEncode(list)) end)
+end
+
+-- Public servers of this place with room, in random order. skip[id] = true leaves one out.
+function library:FindServers(skip)
+    local found, cursor = {}, ''
+    local send = request or http_request
+    for page = 1, 5 do
+        local url = ('https://games.roblox.com/v1/games/%d/servers/Public?limit=100&excludeFullGames=true'):format(game.PlaceId)
+        if cursor ~= '' then url = url..'&cursor='..http:UrlEncode(cursor) end
+        local data
+        for try = 1, 3 do
+            local ok, res = pcall(function()
+                if send then return send({Url = url, Method = 'GET'}) end
+                return {StatusCode = 200, Body = game:HttpGet(url)}
+            end)
+            if ok and res.StatusCode == 200 then
+                local good, body = pcall(function() return http:JSONDecode(res.Body) end)
+                data = good and body or nil
+                break
+            end
+            if try < 3 then task.wait(4) end -- too many requests: Roblox lets go after a few seconds
+        end
+        if not data or type(data.data) ~= 'table' then break end
+        for _,v in next, data.data do
+            if v.id ~= game.JobId and not skip[v.id] and (v.playing or 0) < (v.maxPlayers or 0) then
+                table.insert(found, v.id)
+            end
+        end
+        cursor = data.nextPageCursor or ''
+        if #found >= 30 or cursor == '' then break end
+    end
+    for i = #found, 2, -1 do
+        local j = math.random(i)
+        found[i], found[j] = found[j], found[i]
+    end
+    return found
+end
+
+-- Joins the first of these servers that lets us in. library.onHop(true) runs before, onHop(false) when none did.
+function library:JoinServers(ids)
+    if self.hopping then return end
+    self.hopping = true
+    task.spawn(function()
+        local teleport, failed = game:GetService('TeleportService'), nil
+        local conn = teleport.TeleportInitFailed:Connect(function(who, result)
+            if who == localplayer then failed = result.Name end
+        end)
+        if self.onHop then pcall(self.onHop, true) end
+        for i = 1, math.min(#ids, 6) do
+            failed = nil
+            self:SendNotification('Joining server '..ids[i]:sub(1, 8)..'...', 4)
+            local ok, err = pcall(function() teleport:TeleportToPlaceInstance(game.PlaceId, ids[i], localplayer) end)
+            if not ok then failed = tostring(err) end
+            local t = os.clock()
+            repeat task.wait(0.25) until failed or os.clock() - t > 25
+            warn('[ui-lib] server '..ids[i]..': '..tostring(failed or 'no answer'))
+            pcall(function() game:GetService('GuiService'):ClearError() end)
+            task.wait(1.5)
+        end
+        conn:Disconnect()
+        self.hopping = false
+        if self.onHop then pcall(self.onHop, false) end
+        self:SendNotification('Could not join: '..tostring(failed or 'no server found'), 5)
+    end)
+end
+
+function library:JoinNewServer()
+    if self.hopping then return end
+    self:SendNotification('Looking for a server...', 3)
+    task.spawn(function()
+        local skip = {}
+        if self.flags.always_new_server ~= false then
+            for _,v in next, self:RecentServers() do skip[v.id] = true end
+        end
+        local ids = self:FindServers(skip)
+        if #ids == 0 then
+            self:SendNotification('No new server found, try again in a minute', 5)
+            return
+        end
+        self:JoinServers(ids)
+    end)
+end
+
 function library:CreateSettingsTab(menu)
     local settingsTab = menu:AddTab('Settings', 999);
     local configSection = settingsTab:AddSection('Config', 2, 2);
@@ -5177,6 +5290,33 @@ function library:CreateSettingsTab(menu)
     mainSection:AddButton({text = 'Rejoin Server', confirm = true, callback = function()
         game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId);
     end})
+
+    mainSection:AddButton({text = 'Join New Server', confirm = true, callback = function()
+        library:JoinNewServer()
+    end})
+    mainSection:AddToggle({text = 'Always Join New Server', flag = 'always_new_server', state = true,
+        tooltip = 'Join New Server skips every server you were in during the last 24 hours. Off: only the one you are in now.'})
+    local recentIds, recentList = {}, nil
+    recentList = mainSection:AddList({text = 'Recent Servers', tooltip = 'Public servers you were in during the last 24 hours, newest first', values = {}})
+    mainSection:AddButton({text = 'Join Selected Server', confirm = true, callback = function()
+        local id = recentIds[recentList.selected]
+        if not id then
+            library:SendNotification('Pick a server from the list first', 3)
+        elseif id == game.JobId then
+            library:SendNotification('You are in that server now', 3)
+        else
+            library:JoinServers({id})
+        end
+    end})
+    task.spawn(function()
+        library:RememberServer()
+        for _,v in next, library:RecentServers() do
+            local label = os.date('%H:%M', v.at)..'  '..v.id:sub(1, 8)..(v.id == game.JobId and '  (this one)' or '')
+            recentIds[label] = v.id
+            recentList:AddValue(label)
+        end
+        recentList:Select(recentList.values[1] or 'none yet', true)
+    end)
 
     mainSection:AddButton({text = 'Copy Join Script', callback = function()
         setclipboard(([[game:GetService("TeleportService"):TeleportToPlaceInstance(%s, "%s")]]):format(game.PlaceId, game.JobId))
